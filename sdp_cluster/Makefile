@@ -8,10 +8,10 @@ help: ## Show available commands
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-22s %s\n", $$1, $$2}'
 
 up: ## Start the full cluster and the combined SDP pipeline
-	$(COMPOSE) up -d --build redpanda postgres redpanda-init minio minio-init iceberg-rest trino spark-master spark-worker-1 spark-worker-2 producer sdp-pipeline
+	$(COMPOSE) up -d --build redpanda redpanda-console postgres redpanda-init minio minio-init iceberg-rest trino iceberg-init spark-master spark-worker-1 spark-worker-2 producer sdp-pipeline
 
 infra-up: ## Start only the shared infrastructure and Spark cluster
-	$(COMPOSE) up -d --build redpanda postgres redpanda-init minio minio-init iceberg-rest trino spark-master spark-worker-1 spark-worker-2 producer
+	$(COMPOSE) up -d --build redpanda redpanda-console postgres redpanda-init minio minio-init iceberg-rest trino iceberg-init spark-master spark-worker-1 spark-worker-2 producer
 
 streams-up: ## Start the combined SDP runner without touching the cluster
 	$(COMPOSE) up -d --build sdp-pipeline

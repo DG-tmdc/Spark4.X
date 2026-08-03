@@ -1,0 +1,18 @@
+services:
+  claim-runner:
+    build:
+      context: ..
+      dockerfile: sdp_cluster/docker/spark/Dockerfile
+    image: spark-iceberg-claims:4.1.2
+    entrypoint: ["/usr/bin/tini", "--"]
+    volumes:
+      - ../:/repo:ro
+      - ./checkpoints:/checkpoints:rw
+      - ../deps/iceberg-jars:/deps:ro
+    networks:
+      - sdp-cluster
+
+networks:
+  sdp-cluster:
+    external: true
+    name: sdp-cluster

@@ -1,7 +1,6 @@
 #!/usr/bin/env sh
 set -eu
 
-sleep 15
 i=0
 
 while true; do
@@ -22,4 +21,3 @@ while true; do
   printf '%s\n' "$payload" | rpk topic produce "${INPUT_TOPIC:-sdp-input}" --brokers "${KAFKA_BOOTSTRAP_SERVERS:-redpanda:9092}" >/dev/null
   sleep 1
 done
-

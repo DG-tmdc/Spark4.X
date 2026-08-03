@@ -38,6 +38,28 @@ services:
     networks:
       - sdp-cluster
 
+  redpanda-console:
+    image: docker.redpanda.com/redpandadata/console:v3.9.0
+    container_name: sdp-redpanda-console
+    depends_on:
+      redpanda-init:
+        condition: service_completed_successfully
+    environment:
+      CONFIG_FILEPATH: /tmp/config.yml
+      CONSOLE_CONFIG_FILE: |
+        kafka:
+          brokers: ["redpanda:9092"]
+        redpanda:
+          adminApi:
+            enabled: true
+            urls: ["http://redpanda:9644"]
+    entrypoint: /bin/sh
+    command: -c 'echo "$$CONSOLE_CONFIG_FILE" > /tmp/config.yml; /app/console'
+    ports:
+      - "127.0.0.1:8084:8080"
+    networks:
+      - sdp-cluster
+
   postgres:
     image: postgres:16
     container_name: sdp-postgres
@@ -242,13 +264,13 @@ services:
     environment:
       SPARK_UI_PORT: 4040
       SPARK_LOCAL_IP: 0.0.0.0
-      SPARK_LOCAL_HOSTNAME: sdp-pipeline
       AWS_REGION: us-east-1
       AWS_DEFAULT_REGION: us-east-1
       AWS_EC2_METADATA_DISABLED: "true"
     command:
       - /bin/sh
-      - /workspace/docker/spark/spark-submit-app.sh
+      - /workspace/docker/spark/run_pipelines.sh
+      - /workspace/spark-pipeline.yml
     ports:
       - "127.0.0.1:4040:4040"
     volumes:

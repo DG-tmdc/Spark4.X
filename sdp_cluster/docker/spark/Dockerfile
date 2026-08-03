@@ -2,6 +2,7 @@ FROM python:3.13-slim-bookworm
 
 ARG SPARK_VERSION=4.1.2
 ARG HADOOP_PROFILE=hadoop3
+ARG KAFKA_CONNECTOR_VERSION=4.1.2
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -17,6 +18,17 @@ RUN curl -fL "https://archive.apache.org/dist/spark/spark-${SPARK_VERSION}/spark
   && tar -xzf /tmp/spark.tgz -C /opt \
   && mv "/opt/spark-${SPARK_VERSION}-bin-${HADOOP_PROFILE}" /opt/spark \
   && rm /tmp/spark.tgz
+
+# Spark Declarative Pipelines resolves the streaming source while registering the
+# graph, so keep the Kafka source jars on Spark's classpath up front.
+RUN curl -fL "https://repo1.maven.org/maven2/org/apache/spark/spark-sql-kafka-0-10_2.13/${SPARK_VERSION}/spark-sql-kafka-0-10_2.13-${SPARK_VERSION}.jar" \
+      -o "/opt/spark/jars/spark-sql-kafka-0-10_2.13-${SPARK_VERSION}.jar" \
+  && curl -fL "https://repo1.maven.org/maven2/org/apache/spark/spark-token-provider-kafka-0-10_2.13/${SPARK_VERSION}/spark-token-provider-kafka-0-10_2.13-${SPARK_VERSION}.jar" \
+      -o "/opt/spark/jars/spark-token-provider-kafka-0-10_2.13-${SPARK_VERSION}.jar" \
+  && curl -fL "https://repo1.maven.org/maven2/org/apache/kafka/kafka-clients/${KAFKA_CONNECTOR_VERSION}/kafka-clients-${KAFKA_CONNECTOR_VERSION}.jar" \
+      -o "/opt/spark/jars/kafka-clients-${KAFKA_CONNECTOR_VERSION}.jar" \
+  && curl -fL "https://repo1.maven.org/maven2/org/apache/commons/commons-pool2/2.12.1/commons-pool2-2.12.1.jar" \
+      -o "/opt/spark/jars/commons-pool2-2.12.1.jar"
 
 # Put the Iceberg and JDBC jars directly on Spark's classpath so the
 # pipeline runner can resolve the catalog classes during session creation.

@@ -4,6 +4,8 @@ catalog: iceberg
 database: sdp
 libraries:
   - glob:
+      include: pipelines/**
+  - glob:
       include: transformations/**
 configuration:
   spark.sql.shuffle.partitions: "4"

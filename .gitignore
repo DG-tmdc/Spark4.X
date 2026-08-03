@@ -1,2 +1,3 @@
 deps/iceberg-jars/*.jar
-
+iceberg/checkpoints/*
+!iceberg/checkpoints/.gitkeep
