@@ -1,0 +1,74 @@
+services:
+  minio:
+    image: minio/minio:latest
+    container_name: spark40-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: admin
+      MINIO_ROOT_PASSWORD: password
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio-data:/data
+    networks:
+      - lakehouse
+
+  minio-init:
+    image: minio/mc:latest
+    container_name: spark40-minio-init
+    depends_on:
+      - minio
+    entrypoint: ["/bin/sh", "-lc"]
+    command: >
+      for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+        mc alias set local http://minio:9000 admin password && break
+        echo "Waiting for MinIO..."
+        sleep 2
+      done &&
+      mc mb -p local/warehouse || true &&
+      mc anonymous set private local/warehouse || true
+    networks:
+      - lakehouse
+
+  iceberg-rest:
+    image: apache/iceberg-rest-fixture:latest
+    container_name: spark40-iceberg-rest
+    environment:
+      CATALOG_WAREHOUSE: s3://warehouse/
+      CATALOG_IO__IMPL: org.apache.iceberg.aws.s3.S3FileIO
+      CATALOG_S3_ENDPOINT: http://minio:9000
+      CATALOG_S3_ACCESS__KEY__ID: admin
+      CATALOG_S3_SECRET__ACCESS__KEY: password
+      CATALOG_S3_PATH__STYLE__ACCESS: "true"
+      AWS_REGION: us-east-1
+      AWS_DEFAULT_REGION: us-east-1
+    ports:
+      - "8181:8181"
+    depends_on:
+      - minio
+    networks:
+      - lakehouse
+
+  trino:
+    image: trinodb/trino:482
+    container_name: spark40-trino
+    depends_on:
+      - minio
+      - iceberg-rest
+      - minio-init
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./docker/trino/etc:/etc/trino
+      - trino-data:/data/trino
+    networks:
+      - lakehouse
+
+networks:
+  lakehouse:
+    name: spark40-lakehouse
+
+volumes:
+  minio-data:
+  trino-data:

@@ -1,0 +1,7 @@
+pandas==3.0.5
+pyarrow==25.0.0
+grpcio==1.83.0
+grpcio-status==1.83.0
+googleapis-common-protos==1.75.0
+PyYAML==6.0.3
+zstandard==0.25.0

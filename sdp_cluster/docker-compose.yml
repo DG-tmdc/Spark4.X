@@ -1,0 +1,268 @@
+services:
+  redpanda:
+    image: redpandadata/redpanda:latest
+    container_name: sdp-redpanda
+    command:
+      - redpanda
+      - start
+      - --overprovisioned
+      - --smp
+      - "1"
+      - --memory
+      - "1G"
+      - --reserve-memory
+      - "0M"
+      - --node-id
+      - "0"
+      - --check=false
+      - --kafka-addr
+      - PLAINTEXT://0.0.0.0:9092
+      - --advertise-kafka-addr
+      - PLAINTEXT://redpanda:9092
+    ports:
+      - "127.0.0.1:9092:9092"
+      - "127.0.0.1:9644:9644"
+    volumes:
+      - redpanda-data:/var/lib/redpanda/data
+    networks:
+      - sdp-cluster
+
+  redpanda-init:
+    image: redpandadata/redpanda:latest
+    container_name: sdp-redpanda-init
+    depends_on:
+      - redpanda
+    entrypoint: ["/bin/sh", "/opt/app/redpanda-init.sh"]
+    volumes:
+      - ./docker/redpanda-init.sh:/opt/app/redpanda-init.sh:ro
+    networks:
+      - sdp-cluster
+
+  postgres:
+    image: postgres:16
+    container_name: sdp-postgres
+    environment:
+      POSTGRES_DB: sdp
+      POSTGRES_USER: sdp
+      POSTGRES_PASSWORD: sdp
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sdp -d sdp"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/001-init.sql:ro
+    networks:
+      - sdp-cluster
+
+  minio:
+    image: minio/minio:latest
+    container_name: sdp-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: admin
+      MINIO_ROOT_PASSWORD: password
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - minio-data:/data
+    networks:
+      - sdp-cluster
+
+  minio-init:
+    image: minio/mc:latest
+    container_name: sdp-minio-init
+    depends_on:
+      - minio
+    entrypoint: ["/bin/sh", "/opt/app/minio-init.sh"]
+    volumes:
+      - ./docker/minio-init.sh:/opt/app/minio-init.sh:ro
+    networks:
+      - sdp-cluster
+
+  iceberg-rest:
+    image: apache/iceberg-rest-fixture:latest
+    container_name: sdp-iceberg-rest
+    environment:
+      CATALOG_WAREHOUSE: s3://warehouse/
+      CATALOG_IO__IMPL: org.apache.iceberg.aws.s3.S3FileIO
+      CATALOG_S3_ENDPOINT: http://minio:9000
+      CATALOG_S3_ACCESS__KEY__ID: admin
+      CATALOG_S3_SECRET__ACCESS__KEY: password
+      CATALOG_S3_PATH__STYLE__ACCESS: "true"
+      AWS_REGION: us-east-1
+      AWS_DEFAULT_REGION: us-east-1
+    ports:
+      - "127.0.0.1:8181:8181"
+    depends_on:
+      - minio
+    networks:
+      - sdp-cluster
+
+  trino:
+    image: trinodb/trino:482
+    container_name: sdp-trino
+    depends_on:
+      - iceberg-rest
+      - minio-init
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./docker/trino/etc:/etc/trino
+      - trino-data:/data/trino
+    networks:
+      - sdp-cluster
+
+  iceberg-init:
+    image: trinodb/trino:482
+    container_name: sdp-iceberg-init
+    depends_on:
+      - trino
+    entrypoint: ["/bin/sh", "/opt/app/iceberg-init.sh"]
+    volumes:
+      - ./docker/iceberg-init.sh:/opt/app/iceberg-init.sh:ro
+    networks:
+      - sdp-cluster
+
+  spark-master:
+    build:
+      context: ..
+      dockerfile: sdp_cluster/docker/spark/Dockerfile
+    container_name: sdp-spark-master
+    depends_on:
+      redpanda-init:
+        condition: service_completed_successfully
+    environment:
+      SPARK_NO_DAEMONIZE: "1"
+      SPARK_MASTER_HOST: spark-master
+      SPARK_MASTER_PORT: 7077
+      SPARK_MASTER_WEBUI_PORT: 8081
+      SPARK_LOCAL_IP: 0.0.0.0
+      SPARK_LOCAL_HOSTNAME: spark-master
+    command:
+      - /opt/spark/sbin/start-master.sh
+    ports:
+      - "127.0.0.1:7077:7077"
+      - "127.0.0.1:8081:8081"
+    networks:
+      - sdp-cluster
+
+  spark-worker-1:
+    build:
+      context: ..
+      dockerfile: sdp_cluster/docker/spark/Dockerfile
+    container_name: sdp-spark-worker-1
+    depends_on:
+      spark-master:
+        condition: service_started
+    environment:
+      SPARK_NO_DAEMONIZE: "1"
+      SPARK_WORKER_CORES: 2
+      SPARK_WORKER_MEMORY: 1g
+      SPARK_WORKER_WEBUI_PORT: 8082
+      SPARK_WORKER_PORT: 7078
+      SPARK_LOCAL_IP: 0.0.0.0
+      SPARK_LOCAL_HOSTNAME: spark-worker-1
+    command:
+      - /opt/spark/sbin/start-worker.sh
+      - spark://spark-master:7077
+    ports:
+      - "127.0.0.1:8082:8082"
+    networks:
+      - sdp-cluster
+
+  spark-worker-2:
+    build:
+      context: ..
+      dockerfile: sdp_cluster/docker/spark/Dockerfile
+    container_name: sdp-spark-worker-2
+    depends_on:
+      spark-master:
+        condition: service_started
+    environment:
+      SPARK_NO_DAEMONIZE: "1"
+      SPARK_WORKER_CORES: 2
+      SPARK_WORKER_MEMORY: 1g
+      SPARK_WORKER_WEBUI_PORT: 8083
+      SPARK_WORKER_PORT: 7079
+      SPARK_LOCAL_IP: 0.0.0.0
+      SPARK_LOCAL_HOSTNAME: spark-worker-2
+    command:
+      - /opt/spark/sbin/start-worker.sh
+      - spark://spark-master:7077
+    ports:
+      - "127.0.0.1:8083:8083"
+    networks:
+      - sdp-cluster
+
+  producer:
+    build:
+      context: .
+      dockerfile: docker/producer/Dockerfile
+    container_name: sdp-producer
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redpanda-init:
+        condition: service_completed_successfully
+    entrypoint: ["/bin/sh", "/opt/app/producer.sh"]
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: sdp
+      PGUSER: sdp
+      PGPASSWORD: sdp
+      KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+      INPUT_TOPIC: sdp-input
+    volumes:
+      - ./docker/producer/producer.sh:/opt/app/producer.sh:ro
+    networks:
+      - sdp-cluster
+
+  sdp-pipeline:
+    build:
+      context: ..
+      dockerfile: sdp_cluster/docker/spark/Dockerfile
+    container_name: sdp-pipeline
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+      iceberg-rest:
+        condition: service_started
+      iceberg-init:
+        condition: service_completed_successfully
+      spark-master:
+        condition: service_started
+    environment:
+      SPARK_UI_PORT: 4040
+      SPARK_LOCAL_IP: 0.0.0.0
+      SPARK_LOCAL_HOSTNAME: sdp-pipeline
+      AWS_REGION: us-east-1
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_EC2_METADATA_DISABLED: "true"
+    command:
+      - /bin/sh
+      - /workspace/docker/spark/spark-submit-app.sh
+    ports:
+      - "127.0.0.1:4040:4040"
+    volumes:
+      - ./:/workspace:ro
+      - ../deps/iceberg-jars:/deps:ro
+    networks:
+      - sdp-cluster
+
+networks:
+  sdp-cluster:
+    name: sdp-cluster
+
+volumes:
+  redpanda-data:
+  postgres-data:
+  minio-data:
+  trino-data:

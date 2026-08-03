@@ -1,0 +1,230 @@
+services:
+  redpanda:
+    image: redpandadata/redpanda:latest
+    container_name: spark40-rtm-redpanda
+    command:
+      - redpanda
+      - start
+      - --overprovisioned
+      - --smp
+      - "1"
+      - --memory
+      - "1G"
+      - --reserve-memory
+      - "0M"
+      - --node-id
+      - "0"
+      - --check=false
+      - --kafka-addr
+      - PLAINTEXT://0.0.0.0:9092
+      - --advertise-kafka-addr
+      - PLAINTEXT://redpanda:9092
+    ports:
+      - "9092:9092"
+      - "9644:9644"
+    volumes:
+      - redpanda-data:/var/lib/redpanda/data
+    networks:
+      - rtm
+
+  redpanda-init:
+    image: redpandadata/redpanda:latest
+    container_name: spark40-rtm-redpanda-init
+    depends_on:
+      - redpanda
+    entrypoint: ["/bin/sh", "/opt/app/redpanda-init.sh"]
+    volumes:
+      - ./docker/spark-rtm:/opt/app:ro
+    networks:
+      - rtm
+
+  postgres:
+    image: postgres:16
+    container_name: spark40-rtm-postgres
+    environment:
+      POSTGRES_DB: rtm
+      POSTGRES_USER: rtm
+      POSTGRES_PASSWORD: rtm
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rtm -d rtm"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/001-init.sql:ro
+    networks:
+      - rtm
+
+  producer:
+    build:
+      context: .
+      dockerfile: docker/spark-rtm/producer/Dockerfile
+    container_name: spark40-rtm-producer
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redpanda-init:
+        condition: service_completed_successfully
+    entrypoint: ["/bin/sh", "/opt/app/producer.sh"]
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: rtm
+      PGUSER: rtm
+      PGPASSWORD: rtm
+    volumes:
+      - ./docker/spark-rtm:/opt/app:ro
+    networks:
+      - rtm
+
+  spark-master:
+    build:
+      context: .
+      dockerfile: docker/spark-rtm/Dockerfile
+    container_name: spark40-rtm-spark-master
+    depends_on:
+      redpanda-init:
+        condition: service_completed_successfully
+    environment:
+      SPARK_NO_DAEMONIZE: "1"
+      SPARK_MASTER_HOST: spark-master
+      SPARK_MASTER_PORT: 7077
+      SPARK_MASTER_WEBUI_PORT: 8080
+      SPARK_LOCAL_IP: 0.0.0.0
+      SPARK_LOCAL_HOSTNAME: spark-master
+    command:
+      - /opt/spark/sbin/start-master.sh
+    ports:
+      - "7077:7077"
+      - "8080:8080"
+    networks:
+      - rtm
+
+  spark-worker-1:
+    build:
+      context: .
+      dockerfile: docker/spark-rtm/Dockerfile
+    container_name: spark40-rtm-spark-worker-1
+    depends_on:
+      spark-master:
+        condition: service_started
+    environment:
+      SPARK_NO_DAEMONIZE: "1"
+      SPARK_WORKER_CORES: 2
+      SPARK_WORKER_MEMORY: 1g
+      SPARK_WORKER_WEBUI_PORT: 8081
+      SPARK_WORKER_PORT: 7078
+      SPARK_LOCAL_IP: 0.0.0.0
+      SPARK_LOCAL_HOSTNAME: spark-worker-1
+    command:
+      - /opt/spark/sbin/start-worker.sh
+      - spark://spark-master:7077
+    ports:
+      - "8081:8081"
+    volumes:
+      - ./docker/spark-rtm:/opt/app:ro
+    networks:
+      - rtm
+
+  spark-worker-2:
+    build:
+      context: .
+      dockerfile: docker/spark-rtm/Dockerfile
+    container_name: spark40-rtm-spark-worker-2
+    depends_on:
+      spark-master:
+        condition: service_started
+    environment:
+      SPARK_NO_DAEMONIZE: "1"
+      SPARK_WORKER_CORES: 2
+      SPARK_WORKER_MEMORY: 1g
+      SPARK_WORKER_WEBUI_PORT: 8082
+      SPARK_WORKER_PORT: 7079
+      SPARK_LOCAL_IP: 0.0.0.0
+      SPARK_LOCAL_HOSTNAME: spark-worker-2
+    command:
+      - /opt/spark/sbin/start-worker.sh
+      - spark://spark-master:7077
+    ports:
+      - "8082:8082"
+    volumes:
+      - ./docker/spark-rtm:/opt/app:ro
+    networks:
+      - rtm
+
+  spark-driver-groupby:
+    build:
+      context: .
+      dockerfile: docker/spark-rtm/Dockerfile
+    container_name: spark40-rtm-spark-driver-groupby
+    depends_on:
+      redpanda-init:
+        condition: service_completed_successfully
+      spark-master:
+        condition: service_started
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+      INPUT_TOPIC: rtm-input
+      OUTPUT_TOPIC: rtm-output
+      SPARK_APP_DIR: /opt/app
+      SPARK_APP_FILE: groupby_stream.py
+      SPARK_PACKAGES: org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.2,io.dataflint:dataflint-spark4_2.13:0.9.9
+      SPARK_CORES_MAX: 1
+      SPARK_EXECUTOR_MEMORY: 512m
+      SPARK_PLUGINS: io.dataflint.spark.SparkDataflintPlugin
+      SPARK_UI_PORT: 4040
+      SPARK_MASTER_URL: spark://spark-master:7077
+    command:
+      - /bin/sh
+      - /opt/support/spark-submit-app.sh
+    ports:
+      - "4040:4040"
+    volumes:
+      - ./streaming-apps:/opt/app:ro
+      - ./docker/spark-rtm:/opt/support:ro
+    networks:
+      - rtm
+
+  spark-driver-narrow:
+    build:
+      context: .
+      dockerfile: docker/spark-rtm/Dockerfile
+    container_name: spark40-rtm-spark-driver-narrow
+    depends_on:
+      redpanda-init:
+        condition: service_completed_successfully
+      spark-master:
+        condition: service_started
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+      INPUT_TOPIC: rtm-input
+      OUTPUT_TOPIC: rtm-output-narrow
+      SPARK_APP_DIR: /opt/app
+      SPARK_APP_FILE: narrow_stream.py
+      SPARK_PACKAGES: org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.2,io.dataflint:dataflint-spark4_2.13:0.9.9
+      SPARK_CORES_MAX: 1
+      SPARK_EXECUTOR_MEMORY: 512m
+      SPARK_PLUGINS: io.dataflint.spark.SparkDataflintPlugin
+      SPARK_UI_PORT: 4041
+      SPARK_MASTER_URL: spark://spark-master:7077
+    command:
+      - /bin/sh
+      - /opt/support/spark-submit-app.sh
+    ports:
+      - "4041:4041"
+    volumes:
+      - ./streaming-apps:/opt/app:ro
+      - ./docker/spark-rtm:/opt/support:ro
+    networks:
+      - rtm
+
+networks:
+  rtm:
+    name: spark40-rtm
+
+volumes:
+  redpanda-data:
+  postgres-data:

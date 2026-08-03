@@ -1,0 +1,1 @@
+{"name":"sdp_demo","storage":"file:///Users/divyamgarg/Documents/Spark4.0/sdp_demo/pipeline-storage","libraries":[{"glob":{"include":"transformations/**"}}],"configuration":{"spark.sql.shuffle.partitions":"4"}}

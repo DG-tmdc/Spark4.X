@@ -1,0 +1,8 @@
+name: sdp_postgres_iceberg
+storage: file:///Users/divyamgarg/Documents/Spark4.0/sdp_postgres_iceberg/pipeline-storage
+libraries:
+  - glob:
+      include: pipelines/**
+configuration:
+  spark.sql.shuffle.partitions: "4"
+  spark.sql.defaultCatalog: iceberg
