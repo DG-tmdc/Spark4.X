@@ -1,0 +1,91 @@
+services:
+  flink-jobmanager:
+    image: flink:2.1.1-scala_2.12-java17
+    container_name: stream-flink-jobmanager
+    command: jobmanager
+    environment:
+      AWS_REGION: us-east-1
+      AWS_DEFAULT_REGION: us-east-1
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: flink-jobmanager
+        parallelism.default: 1
+        execution.checkpointing.interval: 5s
+        execution.checkpointing.mode: EXACTLY_ONCE
+        execution.checkpointing.storage: jobmanager
+        restart-strategy.type: fixed-delay
+        restart-strategy.fixed-delay.attempts: 10
+        restart-strategy.fixed-delay.delay: 5s
+    ports:
+      - "127.0.0.1:8085:8081"
+    volumes:
+      - ./deps/flink-sql-connector-kafka-5.0.0-2.1.jar:/opt/flink/lib/flink-sql-connector-kafka-5.0.0-2.1.jar:ro
+      - ./deps/iceberg-flink-runtime-2.1-1.11.0.jar:/opt/flink/lib/iceberg-flink-runtime-2.1-1.11.0.jar:ro
+      - ./deps/iceberg-aws-bundle-1.11.0.jar:/opt/flink/lib/iceberg-aws-bundle-1.11.0.jar:ro
+      - ./deps/hadoop-client-api-3.4.1.jar:/opt/flink/lib/hadoop-client-api-3.4.1.jar:ro
+      - ./deps/hadoop-client-runtime-3.4.1.jar:/opt/flink/lib/hadoop-client-runtime-3.4.1.jar:ro
+    networks:
+      - sdp-cluster
+
+  flink-taskmanager:
+    image: flink:2.1.1-scala_2.12-java17
+    container_name: stream-flink-taskmanager
+    command: taskmanager
+    depends_on:
+      - flink-jobmanager
+    environment:
+      AWS_REGION: us-east-1
+      AWS_DEFAULT_REGION: us-east-1
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: flink-jobmanager
+        taskmanager.numberOfTaskSlots: 2
+        parallelism.default: 1
+        execution.checkpointing.storage: jobmanager
+    volumes:
+      - ./deps/flink-sql-connector-kafka-5.0.0-2.1.jar:/opt/flink/lib/flink-sql-connector-kafka-5.0.0-2.1.jar:ro
+      - ./deps/iceberg-flink-runtime-2.1-1.11.0.jar:/opt/flink/lib/iceberg-flink-runtime-2.1-1.11.0.jar:ro
+      - ./deps/iceberg-aws-bundle-1.11.0.jar:/opt/flink/lib/iceberg-aws-bundle-1.11.0.jar:ro
+      - ./deps/hadoop-client-api-3.4.1.jar:/opt/flink/lib/hadoop-client-api-3.4.1.jar:ro
+      - ./deps/hadoop-client-runtime-3.4.1.jar:/opt/flink/lib/hadoop-client-runtime-3.4.1.jar:ro
+    networks:
+      - sdp-cluster
+
+  flink-sql-client:
+    image: flink:2.1.1-scala_2.12-java17
+    command: ["/bin/sh", "/opt/lab/scripts/submit-flink.sh"]
+    environment:
+      AWS_REGION: us-east-1
+      AWS_DEFAULT_REGION: us-east-1
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: flink-jobmanager
+        rest.address: flink-jobmanager
+        rest.port: 8081
+    volumes:
+      - ./flink:/opt/lab/flink:ro
+      - ./scripts:/opt/lab/scripts:ro
+      - ./deps/flink-sql-connector-kafka-5.0.0-2.1.jar:/opt/flink/lib/flink-sql-connector-kafka-5.0.0-2.1.jar:ro
+      - ./deps/iceberg-flink-runtime-2.1-1.11.0.jar:/opt/flink/lib/iceberg-flink-runtime-2.1-1.11.0.jar:ro
+      - ./deps/iceberg-aws-bundle-1.11.0.jar:/opt/flink/lib/iceberg-aws-bundle-1.11.0.jar:ro
+      - ./deps/hadoop-client-api-3.4.1.jar:/opt/flink/lib/hadoop-client-api-3.4.1.jar:ro
+      - ./deps/hadoop-client-runtime-3.4.1.jar:/opt/flink/lib/hadoop-client-runtime-3.4.1.jar:ro
+    networks:
+      - sdp-cluster
+
+  risingwave:
+    image: risingwavelabs/risingwave:v3.0.2
+    container_name: stream-risingwave
+    command: single_node
+    ports:
+      - "127.0.0.1:4566:4566"
+      - "127.0.0.1:5691:5691"
+    volumes:
+      - risingwave-state:/root/.risingwave
+    networks:
+      - sdp-cluster
+
+networks:
+  sdp-cluster:
+    external: true
+    name: sdp-cluster
+
+volumes:
+  risingwave-state:
